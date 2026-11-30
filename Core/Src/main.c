@@ -93,7 +93,12 @@ int main(void)
   MX_SPI3_Init();
   MX_RNG_Init();
   /* USER CODE BEGIN 2 */
-
+  /* Init FreeRTOS objects here so alt_main() runs before the scheduler starts.
+   * alt_main() starts the scheduler and never returns, so the generated
+   * scheduler start-up code below is never reached. */
+  osKernelInitialize();
+  MX_FREERTOS_Init();
+  alt_main();
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -107,7 +112,6 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  alt_main(); // Contains our super loop, so the while loop below will never be executed
 
   while (1)
   {

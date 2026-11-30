@@ -93,12 +93,7 @@ int main(void)
   MX_SPI3_Init();
   MX_RNG_Init();
   /* USER CODE BEGIN 2 */
-  /* Init FreeRTOS objects here so alt_main() runs before the scheduler starts.
-   * alt_main() starts the scheduler and never returns, so the generated
-   * scheduler start-up code below is never reached. */
-  osKernelInitialize();
-  MX_FREERTOS_Init();
-  alt_main();
+  alt_init(); // C++ setup. Runs before the RTOS is initialised, so don't create RTOS objects here
   /* USER CODE END 2 */
 
   /* Init scheduler */

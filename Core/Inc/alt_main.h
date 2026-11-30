@@ -13,7 +13,11 @@ extern "C"
 {
 #endif
 
-int alt_main();
+/* C++ initialisation, called from main() before the RTOS is initialised.
+ * Returns; the CubeMX-generated code then initialises and starts the
+ * scheduler. Create RTOS objects in freertos.c (USER CODE RTOS_THREADS),
+ * not here. */
+void alt_init(void);
 
 #ifdef __cplusplus
 }

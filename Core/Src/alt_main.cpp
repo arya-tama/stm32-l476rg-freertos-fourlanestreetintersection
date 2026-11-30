@@ -6,21 +6,11 @@
  */
 
 #include "alt_main.h"
-#include "cmsis_os.h"
 
-int alt_main()
+void alt_init(void)
 {
-	/* Initialization */
-
-	/* Start scheduler */
-	osKernelStart();
-
-	/* We should never get here as control is now taken by the scheduler */
-
-	while (1)
-	{
-		/* Super loop */
-	}
+	/* C++ initialization (hardware, objects). The scheduler is not running
+	 * yet and the RTOS is not initialised, so don't call osXxx() here. */
 }
 
 

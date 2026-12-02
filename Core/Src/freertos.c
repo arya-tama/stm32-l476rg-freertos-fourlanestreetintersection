@@ -27,6 +27,7 @@
 /* USER CODE BEGIN Includes */
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <MAX7219_GPIO.h>
 
 #include "max7219_SPI.h"
@@ -54,12 +55,13 @@
 /* USER CODE BEGIN Variables */
 extern RNG_HandleTypeDef hrng;
 
-const uint32_t redTimeout = 10000;
+// Timings in ms. There is no red timeout: a direction stays red while the
+// crossing direction is green or yellow.
 const uint32_t yellowTimeout = 2000;
 const uint32_t greenTimeout = 10000;
 const uint32_t updateTrafficFlowTimeout = 400;
-const uint32_t displayTrafficLightsTimeout = 1;
-const uint32_t displayTrafficFlowTimeout = 1;
+const uint32_t displayTrafficLightsTimeout = 50;
+const uint32_t displayTrafficFlowTimeout = 50;
 
 typedef enum{
   Red,
@@ -85,7 +87,7 @@ typedef struct{
   int timeout;
 } carGenerator;
 
-// Shared resources
+// Shared resources, guarded by myMutex01
 traffic NST;
 traffic EWT;
 traffic SNT;
@@ -98,46 +100,39 @@ uint8_t carPositions[] = {
 carGenerator randomCarGenerator;
 uint32_t myRandomNum;
 /* USER CODE END Variables */
-/* Definitions for UpdateTLNSState */
-osThreadId_t UpdateTLNSStateHandle;
-const osThreadAttr_t UpdateTLNSState_attributes = {
-  .name = "UpdateTLNSState",
-  .stack_size = 128 * 4,
-  .priority = (osPriority_t) osPriorityNormal,
-};
-/* Definitions for UpdateTLEWState */
-osThreadId_t UpdateTLEWStateHandle;
-const osThreadAttr_t UpdateTLEWState_attributes = {
-  .name = "UpdateTLEWState",
-  .stack_size = 128 * 4,
+/* Definitions for UpdateTL */
+osThreadId_t UpdateTLHandle;
+const osThreadAttr_t UpdateTL_attributes = {
+  .name = "UpdateTL",
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for DisplayTL */
 osThreadId_t DisplayTLHandle;
 const osThreadAttr_t DisplayTL_attributes = {
   .name = "DisplayTL",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for UpdateTF */
 osThreadId_t UpdateTFHandle;
 const osThreadAttr_t UpdateTF_attributes = {
   .name = "UpdateTF",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for DisplayTF */
 osThreadId_t DisplayTFHandle;
 const osThreadAttr_t DisplayTF_attributes = {
   .name = "DisplayTF",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for GenCarsRandomly */
 osThreadId_t GenCarsRandomlyHandle;
 const osThreadAttr_t GenCarsRandomly_attributes = {
   .name = "GenCarsRandomly",
-  .stack_size = 128 * 4,
+  .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for myMutex01 */
@@ -155,14 +150,31 @@ void updateCarOnRoadWhileNotGreen(uint8_t* initialFirstTraffic, uint8_t* initial
 void updateCarOnRoad(uint8_t* initialFirstTraffic, uint8_t* initialSecondTraffic, traffic inputTrafficLight);
 /* USER CODE END FunctionPrototypes */
 
-void StartUpdateTLNSState(void *argument);
-void StartUpdateTLEWState(void *argument);
+void StartUpdateTL(void *argument);
 void StartDisplayTL(void *argument);
 void StartUpdateTF(void *argument);
 void StartDisplayTF(void *argument);
 void StartGenCarsRandomly(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
+
+/* Hook prototypes */
+void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName);
+
+/* USER CODE BEGIN 4 */
+// Name of the task that overflowed its stack, for inspection in the debugger
+const char * volatile stackOverflowTaskName = NULL;
+
+void vApplicationStackOverflowHook(xTaskHandle xTask, signed char *pcTaskName)
+{
+  /* Run time stack overflow checking is performed if
+  configCHECK_FOR_STACK_OVERFLOW is defined to 1 or 2. This hook function is
+  called if a stack overflow is detected. */
+  (void)xTask;
+  stackOverflowTaskName = (const char *)pcTaskName;
+  Error_Handler();
+}
+/* USER CODE END 4 */
 
 /**
   * @brief  FreeRTOS initialization
@@ -208,11 +220,8 @@ void MX_FREERTOS_Init(void) {
   /* USER CODE END RTOS_QUEUES */
 
   /* Create the thread(s) */
-  /* creation of UpdateTLNSState */
-  UpdateTLNSStateHandle = osThreadNew(StartUpdateTLNSState, NULL, &UpdateTLNSState_attributes);
-
-  /* creation of UpdateTLEWState */
-  UpdateTLEWStateHandle = osThreadNew(StartUpdateTLEWState, NULL, &UpdateTLEWState_attributes);
+  /* creation of UpdateTL */
+  UpdateTLHandle = osThreadNew(StartUpdateTL, NULL, &UpdateTL_attributes);
 
   /* creation of DisplayTL */
   DisplayTLHandle = osThreadNew(StartDisplayTL, NULL, &DisplayTL_attributes);
@@ -236,51 +245,35 @@ void MX_FREERTOS_Init(void) {
 
 }
 
-/* USER CODE BEGIN Header_StartUpdateTLNSState */
+/* USER CODE BEGIN Header_StartUpdateTL */
 /**
-  * @brief  Function implementing the UpdateTLNSState thread.
+  * @brief  Function implementing the UpdateTL thread.
   * @param  argument: Not used
   * @retval None
   */
-/* USER CODE END Header_StartUpdateTLNSState */
-void StartUpdateTLNSState(void *argument)
+/* USER CODE END Header_StartUpdateTL */
+void StartUpdateTL(void *argument)
 {
-  /* USER CODE BEGIN StartUpdateTLNSState */
+  /* USER CODE BEGIN StartUpdateTL */
+  // One controller steps all four lights together. N-S and E-W start in
+  // opposite phases, so they can never both be green.
+  uint32_t wakeTime = osKernelGetTickCount();
   /* Infinite loop */
   for(;;)
   {
-//    printf("StartUpdateTLNSState b = %d\n", NST.curState);
+    // Only this task writes the lights, so it can read NST without the mutex.
+    // osDelayUntil keeps the cycle on a fixed time base, without drift.
+    wakeTime += getDelayUpdateTrafficLightState(NST);
+    osDelayUntil(wakeTime);
+
+    osMutexAcquire(myMutex01Handle, osWaitForever);
     updateTrafficLightState(&NST);
     updateTrafficLightState(&SNT);
-    uint32_t delayValue = getDelayUpdateTrafficLightState(NST);
-//    printf("StartUpdateTLNSState a = %d %lu\n", NST.curState, delayValue);
-	osDelay(delayValue);
+    updateTrafficLightState(&EWT);
+    updateTrafficLightState(&WET);
+    osMutexRelease(myMutex01Handle);
   }
-  /* USER CODE END StartUpdateTLNSState */
-}
-
-/* USER CODE BEGIN Header_StartUpdateTLEWState */
-/**
-* @brief Function implementing the UpdateTLEWState thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartUpdateTLEWState */
-void StartUpdateTLEWState(void *argument)
-{
-  /* USER CODE BEGIN StartUpdateTLEWState */
-  /* Infinite loop */
-  for(;;)
-  {
-//    printf("StartUpdateTLEWState b = %d\n", EWT.curState);
-	updateTrafficLightState(&EWT);
-	updateTrafficLightState(&WET);
-	uint32_t delayValue = getDelayUpdateTrafficLightState(EWT);
-//    printf("StartUpdateTLEWState a = %d %lu\n", EWT.curState, delayValue);
-	osDelay(delayValue);
-
-  }
-  /* USER CODE END StartUpdateTLEWState */
+  /* USER CODE END StartUpdateTL */
 }
 
 /* USER CODE BEGIN Header_StartDisplayTL */
@@ -294,13 +287,21 @@ void StartDisplayTL(void *argument)
 {
   /* USER CODE BEGIN StartDisplayTL */
   /* Infinite loop */
+  traffic lights[4];
   for(;;)
   {
-    displayTrafficLight(NST);
-	displayTrafficLight(EWT);
-	displayTrafficLight(SNT);
-	displayTrafficLight(WET);
-	osDelay(displayTrafficLightsTimeout);
+    // Copy the light states under the lock so curState/prevState are consistent
+    osMutexAcquire(myMutex01Handle, osWaitForever);
+    lights[0] = NST;
+    lights[1] = EWT;
+    lights[2] = SNT;
+    lights[3] = WET;
+    osMutexRelease(myMutex01Handle);
+
+    for (int i = 0; i < 4; i++) {
+      displayTrafficLight(lights[i]);
+    }
+    osDelay(displayTrafficLightsTimeout);
   }
   /* USER CODE END StartDisplayTL */
 }
@@ -318,8 +319,8 @@ void StartUpdateTF(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    if (osMutexAcquire(myMutex01Handle, 0) == osOK) {
-//    	printf("StartUpdateTF\n");
+    osMutexAcquire(myMutex01Handle, osWaitForever);
+    {
     	// Critical section
 		uint8_t updatedNorthSouth = ((carPositions[0] & 0x08) << 4) | ((carPositions[1] & 0x08) << 3) | ((carPositions[2] & 0x08) << 2) | ((carPositions[3] & 0x08) << 1) |
 	    (carPositions[4] & 0x08) | ((carPositions[5] & 0x08) >> 1) | ((carPositions[6] & 0x08) >> 2) | ((carPositions[7] & 0x08) >> 3);
@@ -347,11 +348,8 @@ void StartUpdateTF(void *argument)
 		}
 		// Give mutex after critical section
 		osMutexRelease(myMutex01Handle);
-		osDelay(updateTrafficFlowTimeout);
 	}
-	else {
-//		printf("StartUpdateTF: mutex taken\n");
-	}
+	osDelay(updateTrafficFlowTimeout);
 
   }
   /* USER CODE END StartUpdateTF */
@@ -368,11 +366,17 @@ void StartDisplayTF(void *argument)
 {
   /* USER CODE BEGIN StartDisplayTF */
   /* Infinite loop */
+  uint8_t frame[8];
   for(;;)
   {
-    MAX7219_MatrixSetRow(0, carPositions);
-	MAX7219_MatrixUpdate();
-	osDelay(displayTrafficFlowTimeout);
+    // Copy a consistent frame under the lock, then do the slow SPI write without it
+    osMutexAcquire(myMutex01Handle, osWaitForever);
+    memcpy(frame, carPositions, sizeof(frame));
+    osMutexRelease(myMutex01Handle);
+
+    MAX7219_MatrixSetRow(0, frame);
+    MAX7219_MatrixUpdate();
+    osDelay(displayTrafficFlowTimeout);
   }
   /* USER CODE END StartDisplayTF */
 }
@@ -390,9 +394,11 @@ void StartGenCarsRandomly(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    if (osMutexAcquire(myMutex01Handle, 0) == osOK) {
-		HAL_RNG_GenerateRandomNumber(&hrng, &myRandomNum);
-		randomCarGenerator.pos = myRandomNum%16;
+    HAL_RNG_GenerateRandomNumber(&hrng, &myRandomNum);
+    randomCarGenerator.pos = myRandomNum%16;
+
+    osMutexAcquire(myMutex01Handle, osWaitForever);
+    {
 //		printf("Random Pos %d\n", randomCarGenerator.ori);
 		for (int i = 0; i < 4; i++) {
 			bool isCarAdded = ((randomCarGenerator.pos >> (3-i)) & 1);
@@ -425,16 +431,13 @@ void StartGenCarsRandomly(void *argument)
 			  }
 			}
 		}
-		HAL_RNG_GenerateRandomNumber(&hrng, &myRandomNum);
-		randomCarGenerator.timeout = myRandomNum%7000 + 1000;
-//		printf("Random Timeout %d\n", randomCarGenerator.timeout);
 		// Give mutex after critical section
 		osMutexRelease(myMutex01Handle);
-		osDelay(randomCarGenerator.timeout);
 	}
-	else {
-//    	printf("StartGenCarsRandomly: mutex taken\n");
-	}
+
+	HAL_RNG_GenerateRandomNumber(&hrng, &myRandomNum);
+	randomCarGenerator.timeout = myRandomNum%7000 + 1000;
+	osDelay(randomCarGenerator.timeout);
   }
   /* USER CODE END StartGenCarsRandomly */
 }
@@ -487,18 +490,12 @@ void updateTrafficLightState(traffic* inputTrafficLight){
 
 uint32_t getDelayUpdateTrafficLightState(traffic inputTrafficLight) {
 
-  uint32_t delayUpdate;
-  if (inputTrafficLight.curState == Red) {
-    delayUpdate = redTimeout;
+  // Duration of the current phase. Red lasts as long as the crossing
+  // direction's green, so it uses greenTimeout.
+  if (inputTrafficLight.curState == Yellow) {
+    return yellowTimeout;
   }
-  else if (inputTrafficLight.curState == Yellow) {
-    delayUpdate = yellowTimeout;
-  }
-  else { // Green
-    delayUpdate = greenTimeout;
-  }
-
-  return delayUpdate;
+  return greenTimeout;
 }
 
 void displayTrafficLight(traffic inputTrafficLight) {

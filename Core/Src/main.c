@@ -93,7 +93,7 @@ int main(void)
   MX_SPI3_Init();
   MX_RNG_Init();
   /* USER CODE BEGIN 2 */
-
+  alt_init(); // C++ setup. Runs before the RTOS is initialised, so don't create RTOS objects here
   /* USER CODE END 2 */
 
   /* Init scheduler */
@@ -107,7 +107,6 @@ int main(void)
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  alt_main(); // Contains our super loop, so the while loop below will never be executed
 
   while (1)
   {

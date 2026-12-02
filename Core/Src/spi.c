@@ -21,10 +21,7 @@
 #include "spi.h"
 
 /* USER CODE BEGIN 0 */
-#include "stdbool.h"
-extern void MAX_init (void);
-extern void MAX7219_MatrixInit(SPI_HandleTypeDef* spi, GPIO_TypeDef* cs_port, uint16_t cs_pin);
-extern bool MAX7219_MatrixUpdate();
+
 /* USER CODE END 0 */
 
 SPI_HandleTypeDef hspi3;
@@ -59,9 +56,6 @@ void MX_SPI3_Init(void)
     Error_Handler();
   }
   /* USER CODE BEGIN SPI3_Init 2 */
-  MAX_init();  // max7219  GPIO
-  MAX7219_MatrixInit(&hspi3, CS_GPIO_Port, CS_Pin);   //  max7219  SPI
-  MAX7219_MatrixUpdate();  //  max7219  SPI
   /* USER CODE END SPI3_Init 2 */
 
 }

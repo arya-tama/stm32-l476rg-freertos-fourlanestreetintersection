@@ -45,7 +45,8 @@ public:
 	// The axes start in opposite phases, so they can never both be green.
 	Lights advanceLights();
 
-	// Move every car one cell, queuing at the stop line where needed.
+	// Move every car one cell. When its light isn't green, a car waits at the
+	// stop line, but a car already in the crossing always drives on straight.
 	void moveCars();
 
 	// Add a car at the entry of each chosen lane, if the entry is free.
@@ -65,8 +66,6 @@ private:
 	private:
 		osMutexId_t mutex_;
 	};
-
-	void shareCrossingCells();
 
 	// Lane movement. A lane is 8 cells, one bit each; bits 3 and 4 are the
 	// cells inside the crossing.

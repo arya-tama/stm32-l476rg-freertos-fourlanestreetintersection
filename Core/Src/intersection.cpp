@@ -40,7 +40,6 @@ Intersection::Lights Intersection::advanceLights()
 void Intersection::moveCars()
 {
 	Lock lock(mutex_);
-	shareCrossingCells();
 	moveLaneTowardsBit0(northToSouth_, lights_.northSouth);
 	moveLaneTowardsBit7(southToNorth_, lights_.northSouth);
 	moveLaneTowardsBit0(westToEast_, lights_.eastWest);
@@ -71,61 +70,33 @@ Intersection::Frame Intersection::frame() const
 	return frame;
 }
 
-// The 4 cells in the middle of the matrix belong to two lanes each: a car in
-// one of them is seen by both lanes that cross there. This matches the
-// original version, where the matrix image itself was the state. A side
-// effect is that a car still in the crossing when the lights change can
-// continue in the crossing lane, i.e. it looks like it turned.
-void Intersection::shareCrossingCells()
-{
-	//               matrix cell     N->S bit  S->N bit  W->E bit  E->W bit
-	//   row 3, column 0x08              4         -         3         -
-	//   row 3, column 0x10              -         4         4         -
-	//   row 4, column 0x08              3         -         -         3
-	//   row 4, column 0x10              -         3         -         4
-	const uint8_t ns = northToSouth_, sn = southToNorth_, we = westToEast_, ew = eastToWest_;
-	northToSouth_ = ns | (((we >> 3) & 1) << 4) | (((ew >> 3) & 1) << 3);
-	southToNorth_ = sn | (((we >> 4) & 1) << 4) | (((ew >> 4) & 1) << 3);
-	westToEast_   = we | (((ns >> 4) & 1) << 3) | (((sn >> 4) & 1) << 4);
-	eastToWest_   = ew | (((ns >> 3) & 1) << 3) | (((sn >> 3) & 1) << 4);
-}
-
 void Intersection::moveLaneTowardsBit0(uint8_t& lane, LightState light)
 {
-	switch (light)
+	if (light == LightState::Green)
 	{
-	case LightState::Green:
 		lane >>= 1;
-		break;
-	case LightState::Yellow:
+	}
+	else
+	{
 		queueLaneTowardsBit0(lane);
-		break;
-	default: // Red, RedYellow: clear the crossing, then queue
-		lane &= 0xE7;
-		queueLaneTowardsBit0(lane);
-		break;
 	}
 }
 
 void Intersection::moveLaneTowardsBit7(uint8_t& lane, LightState light)
 {
-	switch (light)
+	if (light == LightState::Green)
 	{
-	case LightState::Green:
 		lane <<= 1;
-		break;
-	case LightState::Yellow:
+	}
+	else
+	{
 		queueLaneTowardsBit7(lane);
-		break;
-	default: // Red, RedYellow: clear the crossing, then queue
-		lane &= 0xE7;
-		queueLaneTowardsBit7(lane);
-		break;
 	}
 }
 
-// Cars past the crossing keep driving; cars before it stop at the stop line
-// and queue up behind each other.
+// Used when the light is not green. Cars that are already in the crossing or
+// past it keep driving straight; cars before it stop at the stop line and
+// queue up behind each other.
 void Intersection::queueLaneTowardsBit0(uint8_t& lane)
 {
 	lane >>= 1;

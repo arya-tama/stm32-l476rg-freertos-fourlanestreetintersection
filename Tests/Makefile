@@ -5,7 +5,8 @@
 
 CXX ?= g++
 CXXFLAGS = -std=gnu++14 -Wall -Wextra -Werror -Istubs -I../Core/Inc
-SOURCES = intersection_test.cpp ../Core/Src/intersection.cpp ../Core/Src/traffic_light.cpp
+SOURCES = intersection_test.cpp ../Core/Src/intersection.cpp ../Core/Src/traffic_light.cpp \
+          ../Core/Src/seven_segment.cpp
 
 run: intersection_test
 	./intersection_test

@@ -18,6 +18,11 @@ Intersection::Lights Intersection::lights() const
 uint32_t Intersection::phaseDurationMs() const
 {
 	Lock lock(mutex_);
+	return phaseDurationLocked();
+}
+
+uint32_t Intersection::phaseDurationLocked() const
+{
 	// While N-S is red, E-W is green, so red also lasts greenMs.
 	switch (lights_.northSouth)
 	{
@@ -29,11 +34,49 @@ uint32_t Intersection::phaseDurationMs() const
 	}
 }
 
+void Intersection::startCycle(uint32_t nowMs)
+{
+	phaseEndMs_ = nowMs + phaseDurationLocked();
+}
+
+uint32_t Intersection::phaseEnd() const
+{
+	Lock lock(mutex_);
+	return phaseEndMs_;
+}
+
+Intersection::Countdown Intersection::countdown(uint32_t nowMs) const
+{
+	Lock lock(mutex_);
+	// Signed difference, so it stays correct when the tick counter wraps
+	int32_t phaseLeftMs = static_cast<int32_t>(phaseEndMs_ - nowMs);
+	return {secondsUntilChange(lights_.northSouth, phaseLeftMs),
+	        secondsUntilChange(lights_.eastWest, phaseLeftMs)};
+}
+
+uint32_t Intersection::secondsUntilChange(LightState light, int32_t phaseLeftMs)
+{
+	if (phaseLeftMs < 0)
+	{
+		phaseLeftMs = 0;
+	}
+	uint32_t ms = static_cast<uint32_t>(phaseLeftMs);
+	// A red light first waits for the crossing green to end, then shows
+	// red+yellow for yellowMs before it turns green.
+	if (light == LightState::Red)
+	{
+		ms += yellowMs;
+	}
+	return (ms + 999) / 1000; // round up: 10 at the start, 1 in the last second
+}
+
 Intersection::Lights Intersection::advanceLights()
 {
 	Lock lock(mutex_);
 	lights_.northSouth = nextState(lights_.northSouth);
 	lights_.eastWest = nextState(lights_.eastWest);
+	// Counted from the previous end, not from "now", so the cycle never drifts
+	phaseEndMs_ += phaseDurationLocked();
 	return lights_;
 }
 

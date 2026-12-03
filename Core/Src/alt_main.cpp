@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include "intersection.hpp"
+#include "seven_segment.hpp"
 #include "traffic_light.hpp"
 #include "rng.h"
 #include "spi.h"
@@ -28,6 +29,7 @@ constexpr uint32_t trafficFlowPeriodMs = 400;
 constexpr uint32_t displayPeriodMs = 50;
 constexpr uint32_t minCarIntervalMs = 1000;
 constexpr uint32_t maxCarIntervalMs = 8000;
+constexpr uint32_t digitOnTimeMs = 2; // 4 digits x 2 ms = 125 refreshes per second
 
 Intersection intersection;
 
@@ -51,17 +53,16 @@ extern "C" void alt_init(void)
 extern "C" void alt_rtos_init(osMutexId_t intersectionMutex)
 {
 	intersection.setMutex(intersectionMutex);
+	intersection.startCycle(osKernelGetTickCount());
 }
 
 // Steps the lights through their cycle on a fixed time base.
 extern "C" void alt_light_controller_task(void)
 {
-	uint32_t wakeTime = osKernelGetTickCount();
 	for (;;)
 	{
-		// Hold the current phase for its full duration, then step.
-		wakeTime += intersection.phaseDurationMs();
-		osDelayUntil(wakeTime);
+		// Hold the current phase until it ends, then step.
+		osDelayUntil(intersection.phaseEnd());
 
 		Intersection::Lights lights = intersection.advanceLights();
 		printf("Lights N-S = %s, E-W = %s\n", toString(lights.northSouth), toString(lights.eastWest));
@@ -119,5 +120,36 @@ extern "C" void alt_car_generator_task(void)
 
 		uint32_t interval = minCarIntervalMs + randomNumber() % (maxCarIntervalMs - minCarIntervalMs);
 		osDelay(interval);
+	}
+}
+
+// Shows the countdown of both directions on the 4-digit display:
+// N-S on the left two digits, E-W on the right two, e.g. "10.12".
+extern "C" void alt_timer_display_task(void)
+{
+	SevenSegment display(
+		{{SEG_A_GPIO_Port, SEG_A_Pin}, {SEG_B_GPIO_Port, SEG_B_Pin}, {SEG_C_GPIO_Port, SEG_C_Pin},
+		 {SEG_D_GPIO_Port, SEG_D_Pin}, {SEG_E_GPIO_Port, SEG_E_Pin}, {SEG_F_GPIO_Port, SEG_F_Pin},
+		 {SEG_G_GPIO_Port, SEG_G_Pin}, {SEG_DP_GPIO_Port, SEG_DP_Pin}},
+		{{DIG_1_GPIO_Port, DIG_1_Pin}, {DIG_2_GPIO_Port, DIG_2_Pin},
+		 {DIG_3_GPIO_Port, DIG_3_Pin}, {DIG_4_GPIO_Port, DIG_4_Pin}},
+		SevenSegment::Type::CommonCathode);
+
+	uint32_t wakeTime = osKernelGetTickCount();
+	for (;;)
+	{
+		Intersection::Countdown countdown = intersection.countdown(osKernelGetTickCount());
+		uint8_t patterns[SevenSegment::digitCount];
+		SevenSegment::formatPair(countdown.northSouthSeconds, countdown.eastWestSeconds, patterns);
+		display.setPatterns(patterns);
+
+		// Multiplex: light each digit in turn. osDelayUntil keeps the timing
+		// even, so the digits look equally bright and don't flicker.
+		for (int i = 0; i < SevenSegment::digitCount; i++)
+		{
+			display.showNextDigit();
+			wakeTime += digitOnTimeMs;
+			osDelayUntil(wakeTime);
+		}
 	}
 }

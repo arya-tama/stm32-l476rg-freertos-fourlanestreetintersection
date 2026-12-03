@@ -27,6 +27,14 @@ public:
 		LightState eastWest;   // E->W and W->E lights
 	};
 
+	// Seconds left on the countdown timer of each direction:
+	// green and yellow count down to the next change, red counts down to green.
+	struct Countdown
+	{
+		uint32_t northSouthSeconds;
+		uint32_t eastWestSeconds;
+	};
+
 	// 8x8 LED matrix image, one byte per row
 	struct Frame
 	{
@@ -41,7 +49,20 @@ public:
 	// How long the current light phase lasts.
 	uint32_t phaseDurationMs() const;
 
-	// Step both axes to their next state and return the new lights.
+	// Start timing the first light phase at the given time (kernel tick in ms).
+	// Must be called before the scheduler starts; it doesn't lock.
+	void startCycle(uint32_t nowMs);
+
+	// When the current light phase ends (kernel tick in ms).
+	uint32_t phaseEnd() const;
+
+	// Countdown timers at the given time (kernel tick in ms), rounded up to
+	// whole seconds.
+	Countdown countdown(uint32_t nowMs) const;
+
+	// Step both axes to their next state and return the new lights. The next
+	// phase end is set in the same step, so the countdown never sees new
+	// lights with an old end time.
 	// The axes start in opposite phases, so they can never both be green.
 	Lights advanceLights();
 
@@ -67,6 +88,9 @@ private:
 		osMutexId_t mutex_;
 	};
 
+	uint32_t phaseDurationLocked() const;
+	static uint32_t secondsUntilChange(LightState light, int32_t phaseLeftMs);
+
 	// Lane movement. A lane is 8 cells, one bit each; bits 3 and 4 are the
 	// cells inside the crossing.
 	static void moveLaneTowardsBit0(uint8_t& lane, LightState light);
@@ -76,6 +100,7 @@ private:
 
 	osMutexId_t mutex_ = nullptr;
 	Lights lights_ = {LightState::Green, LightState::Red};
+	uint32_t phaseEndMs_ = 0;
 
 	// Matrix layout: the N-S axis is the 0x08 (N->S) and 0x10 (S->N) columns,
 	// the E-W axis is rows 3 (W->E) and 4 (E->W).

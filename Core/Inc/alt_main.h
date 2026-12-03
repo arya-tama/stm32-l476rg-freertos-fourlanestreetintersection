@@ -32,7 +32,6 @@ void alt_light_display_task(void);
 void alt_traffic_flow_task(void);
 void alt_traffic_display_task(void);
 void alt_car_generator_task(void);
-void alt_timer_display_task(void);
 
 #ifdef __cplusplus
 }

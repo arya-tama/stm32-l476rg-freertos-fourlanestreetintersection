@@ -82,13 +82,6 @@ const osThreadAttr_t GenCarsRandomly_attributes = {
   .stack_size = 256 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
-/* Definitions for DisplayTimer */
-osThreadId_t DisplayTimerHandle;
-const osThreadAttr_t DisplayTimer_attributes = {
-  .name = "DisplayTimer",
-  .stack_size = 256 * 4,
-  .priority = (osPriority_t) osPriorityAboveNormal,
-};
 /* Definitions for myMutex01 */
 osMutexId_t myMutex01Handle;
 const osMutexAttr_t myMutex01_attributes = {
@@ -105,7 +98,6 @@ void StartDisplayTL(void *argument);
 void StartUpdateTF(void *argument);
 void StartDisplayTF(void *argument);
 void StartGenCarsRandomly(void *argument);
-void StartDisplayTimer(void *argument);
 
 void MX_FREERTOS_Init(void); /* (MISRA C 2004 rule 8.1) */
 
@@ -171,9 +163,6 @@ void MX_FREERTOS_Init(void) {
 
   /* creation of GenCarsRandomly */
   GenCarsRandomlyHandle = osThreadNew(StartGenCarsRandomly, NULL, &GenCarsRandomly_attributes);
-
-  /* creation of DisplayTimer */
-  DisplayTimerHandle = osThreadNew(StartDisplayTimer, NULL, &DisplayTimer_attributes);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -253,20 +242,6 @@ void StartGenCarsRandomly(void *argument)
   /* USER CODE BEGIN StartGenCarsRandomly */
   alt_car_generator_task(); // never returns
   /* USER CODE END StartGenCarsRandomly */
-}
-
-/* USER CODE BEGIN Header_StartDisplayTimer */
-/**
-* @brief Function implementing the DisplayTimer thread.
-* @param argument: Not used
-* @retval None
-*/
-/* USER CODE END Header_StartDisplayTimer */
-void StartDisplayTimer(void *argument)
-{
-  /* USER CODE BEGIN StartDisplayTimer */
-  alt_timer_display_task(); // never returns
-  /* USER CODE END StartDisplayTimer */
 }
 
 /* Private application code --------------------------------------------------*/

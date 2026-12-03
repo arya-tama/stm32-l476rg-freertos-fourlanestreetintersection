@@ -26,7 +26,7 @@
 #define MAX7219_REG_SHUTDOWN	0x0C
 #define MAX7219_REG_TEST		0x0F
 
-#define MAX7219_IC_NUM		4
+#define MAX7219_IC_NUM		2	/* chips in the chain: 0 = LED matrix, 1 = countdown display */
 
 void MAX7219_Init(SPI_HandleTypeDef* spi, GPIO_TypeDef* ss_port, uint16_t ss_pin);
 bool MAX7219_Write(uint8_t index, uint8_t reg, uint8_t data);

@@ -8,7 +8,7 @@
 #define TRAFFIC_LIGHT_HPP_
 
 #include <cstdint>
-#include "gpio_pin.hpp"
+#include "main.h"
 
 // The light cycle is Red -> RedYellow -> Green -> Yellow -> Red.
 // RedYellow (red and yellow both on) means "about to turn green".
@@ -26,7 +26,11 @@ const char* toString(LightState state);
 class TrafficLight
 {
 public:
-	using Pin = GpioPin;
+	struct Pin
+	{
+		GPIO_TypeDef* port;
+		uint16_t pin;
+	};
 
 	TrafficLight(Pin red, Pin yellow, Pin green);
 

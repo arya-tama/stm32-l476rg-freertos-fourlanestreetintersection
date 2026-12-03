@@ -19,6 +19,7 @@
 extern "C"
 {
 #include "MAX7219_GPIO.h"
+#include "max7219_SPI.h"
 #include "max7219_matrix_SPI.h"
 }
 
@@ -29,7 +30,12 @@ constexpr uint32_t trafficFlowPeriodMs = 400;
 constexpr uint32_t displayPeriodMs = 50;
 constexpr uint32_t minCarIntervalMs = 1000;
 constexpr uint32_t maxCarIntervalMs = 8000;
-constexpr uint32_t digitOnTimeMs = 2; // 4 digits x 2 ms = 125 refreshes per second
+
+// MAX7219 chain on SPI3: chip 0 (nearest the Nucleo) drives the LED matrix,
+// chip 1 (fed from the matrix module's DOUT) drives the countdown display.
+constexpr uint8_t matrixChip = 0;
+constexpr uint8_t countdownChip = 1;
+constexpr uint8_t countdownBrightness = 4; // 0-15
 
 Intersection intersection;
 
@@ -46,7 +52,12 @@ extern "C" void alt_init(void)
 {
 	// LED matrix (MAX7219)
 	MAX_init();
-	MAX7219_MatrixInit(&hspi3, CS_GPIO_Port, CS_Pin);
+	MAX7219_MatrixInit(&hspi3, CS_GPIO_Port, CS_Pin); // sets up every chip as an 8x8 matrix
+
+	// Countdown display: only 4 digits, so scan just those (brighter, and
+	// the MAX7219 datasheet allows down to 4 digits with a normal R_SET).
+	MAX7219_ScanLimit(countdownChip, SevenSegment::digitCount - 1);
+	MAX7219_Intensity(countdownChip, countdownBrightness);
 	MAX7219_MatrixUpdate();
 }
 
@@ -98,14 +109,24 @@ extern "C" void alt_traffic_flow_task(void)
 	}
 }
 
-// Shows the cars on the LED matrix.
+// Shows the cars on the LED matrix and the countdown on the 7-segment
+// display: N-S on the left two digits, E-W on the right two, e.g. "10.12".
+// Both chips share the SPI bus, so only this task talks to them.
 extern "C" void alt_traffic_display_task(void)
 {
 	for (;;)
 	{
 		Intersection::Frame frame = intersection.frame();
-		MAX7219_MatrixSetRow(0, frame.rows);
-		MAX7219_MatrixUpdate();
+		MAX7219_MatrixSetRow(matrixChip, frame.rows);
+
+		// The countdown chip's 8 digit registers; only the first 4 are scanned.
+		Intersection::Countdown countdown = intersection.countdown(osKernelGetTickCount());
+		uint8_t shown[SevenSegment::digitCount];
+		SevenSegment::formatPair(countdown.northSouthSeconds, countdown.eastWestSeconds, shown);
+		uint8_t digits[8] = {shown[0], shown[1], shown[2], shown[3]};
+		MAX7219_MatrixSetRow(countdownChip, digits);
+
+		MAX7219_MatrixUpdate(); // sends both chips' data
 		osDelay(displayPeriodMs);
 	}
 }
@@ -123,33 +144,3 @@ extern "C" void alt_car_generator_task(void)
 	}
 }
 
-// Shows the countdown of both directions on the 4-digit display:
-// N-S on the left two digits, E-W on the right two, e.g. "10.12".
-extern "C" void alt_timer_display_task(void)
-{
-	SevenSegment display(
-		{{SEG_A_GPIO_Port, SEG_A_Pin}, {SEG_B_GPIO_Port, SEG_B_Pin}, {SEG_C_GPIO_Port, SEG_C_Pin},
-		 {SEG_D_GPIO_Port, SEG_D_Pin}, {SEG_E_GPIO_Port, SEG_E_Pin}, {SEG_F_GPIO_Port, SEG_F_Pin},
-		 {SEG_G_GPIO_Port, SEG_G_Pin}, {SEG_DP_GPIO_Port, SEG_DP_Pin}},
-		{{DIG_1_GPIO_Port, DIG_1_Pin}, {DIG_2_GPIO_Port, DIG_2_Pin},
-		 {DIG_3_GPIO_Port, DIG_3_Pin}, {DIG_4_GPIO_Port, DIG_4_Pin}},
-		SevenSegment::Type::CommonCathode);
-
-	uint32_t wakeTime = osKernelGetTickCount();
-	for (;;)
-	{
-		Intersection::Countdown countdown = intersection.countdown(osKernelGetTickCount());
-		uint8_t patterns[SevenSegment::digitCount];
-		SevenSegment::formatPair(countdown.northSouthSeconds, countdown.eastWestSeconds, patterns);
-		display.setPatterns(patterns);
-
-		// Multiplex: light each digit in turn. osDelayUntil keeps the timing
-		// even, so the digits look equally bright and don't flicker.
-		for (int i = 0; i < SevenSegment::digitCount; i++)
-		{
-			display.showNextDigit();
-			wakeTime += digitOnTimeMs;
-			osDelayUntil(wakeTime);
-		}
-	}
-}

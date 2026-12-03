@@ -13,25 +13,18 @@ https://github.com/user-attachments/assets/8da77923-ed82-462e-a6e1-39859afc245d
 
 ## Countdown timer display
 
-A bare 4-digit common-cathode 7-segment display (e.g. 5641AS / 3461AS) shows how many seconds are left for each direction: N-S on the left two digits, E-W on the right two, e.g. `10.12`. Green and yellow count down to the next change; red counts down to green.
+![Complete wiring](docs/wiring.png)
 
-Each segment pin goes through a 1 kΩ resistor (not less: one digit pin carries the current of up to 8 segments). The digit pins connect directly.
+A 4-digit common-cathode 7-segment display (e.g. 5641AS / 3461AS) shows how many seconds are left for each direction: N-S on the left two digits, E-W on the right two, e.g. `10.12`. Green and yellow count down to the next change; red counts down to green.
 
-| Display pin | Nucleo pin | Header |
-|---|---|---|
-| a | PA10 | D2 |
-| b | PB5 | D4 |
-| c | PB4 | D5 |
-| d | PB10 | D6 |
-| e | PA8 | D7 |
-| f | PA9 | D8 |
-| g | PC7 | D9 |
-| dp | PB6 | D10 |
-| Digit 1 (left) | PB9 | D14 |
-| Digit 2 | PB8 | D15 |
-| Digit 3 | PC6 | CN10 pin 4 |
-| Digit 4 (right) | PC8 | CN10 pin 2 |
+The display is driven by a second MAX7219, daisy-chained after the LED matrix module on the same SPI bus, so it needs no extra Nucleo pins. The MAX7219 multiplexes the digits itself.
 
-On a 5641AS / 3461AS the pins are numbered counter-clockwise from bottom left, looking at the front: 1 e, 2 d, 3 dp, 4 c, 5 g, 6 digit 4, 7 b, 8 digit 3, 9 digit 2, 10 f, 11 a, 12 digit 1. Check your display's datasheet.
+| From | To |
+|---|---|
+| Matrix module OUT: VCC, GND, DOUT, CS, CLK | MAX7219 V+ (19), GND (4 and 9), DIN (1), LOAD (12), CLK (13) |
+| MAX7219 ISET (18) | 33 kΩ resistor to V+ (sets the segment current; no resistors on the segments) |
+| MAX7219 V+ to GND | 10 µF and 100 nF capacitors, close to the chip |
+| MAX7219 SEG A, B, C, D, E, F, G, DP (14, 16, 20, 23, 21, 15, 17, 22) | Display a, b, c, d, e, f, g, dp (pins 11, 7, 4, 2, 1, 10, 5, 3) |
+| MAX7219 DIG0, DIG1, DIG2, DIG3 (2, 11, 6, 7) | Display digit 1, 2, 3, 4 (pins 12, 9, 8, 6) |
 
-For a common-anode display, change `SevenSegment::Type::CommonCathode` to `CommonAnode` in `Core/Src/alt_main.cpp`.
+Display pin numbers are for a 5641AS / 3461AS (pin 1 bottom left, counter-clockwise, seen from the front); check your display's datasheet. `MAX7219_IC_NUM` in `Core/Inc/max7219_SPI.h` is the number of chips in the chain (matrix + countdown = 2).

@@ -1,65 +1,40 @@
 /*
  * seven_segment.hpp
  *
- * A bare multiplexed 4-digit 7-segment display wired directly to GPIO pins:
- * 8 segment pins (a-g and the decimal point) shared by all digits, and one
- * common pin per digit. Only one digit is lit at a time; calling
- * showNextDigit() every couple of ms makes all four appear lit.
+ * Digit patterns for a 4-digit 7-segment display driven by a MAX7219 in
+ * no-decode mode. The MAX7219 does the multiplexing; the firmware only
+ * writes one pattern byte per digit.
  */
 
 #ifndef SEVEN_SEGMENT_HPP_
 #define SEVEN_SEGMENT_HPP_
 
 #include <cstdint>
-#include "gpio_pin.hpp"
 
-class SevenSegment
+namespace SevenSegment
 {
-public:
-	static constexpr int digitCount = 4;
 
-	// A pattern has one bit per segment: bit 0 = a ... bit 6 = g, bit 7 = dp.
-	//      a
-	//    f   b
-	//      g
-	//    e   c
-	//      d   dp
-	static constexpr uint8_t blank = 0x00;
-	static constexpr uint8_t minus = 0x40;
-	static constexpr uint8_t decimalPoint = 0x80;
+constexpr int digitCount = 4;
 
-	// Pattern for a digit 0-9, or minus for anything else.
-	static uint8_t encode(unsigned digit);
+// MAX7219 no-decode bit order: bit 7 = dp, 6 = a, 5 = b, 4 = c, 3 = d,
+// 2 = e, 1 = f, 0 = g.
+//      a
+//    f   b
+//      g
+//    e   c
+//      d   dp
+constexpr uint8_t blank = 0x00;
+constexpr uint8_t minus = 0x01;
+constexpr uint8_t decimalPoint = 0x80;
 
-	// Patterns for two 2-digit numbers side by side, e.g. 8 and 12 -> "08.12".
-	// The decimal point after the second digit separates them. Numbers above
-	// 99 are shown as "--".
-	static void formatPair(unsigned left, unsigned right, uint8_t (&patterns)[digitCount]);
+// Pattern for a digit 0-9, or minus for anything else.
+uint8_t encode(unsigned digit);
 
-	enum class Type
-	{
-		CommonCathode, // segment pin high = on, digit pin low = digit selected
-		CommonAnode    // segment pin low = on, digit pin high = digit selected
-	};
+// Patterns for two 2-digit numbers side by side, e.g. 8 and 12 -> "08.12".
+// The decimal point after the second digit separates them. Numbers above
+// 99 are shown as "--".
+void formatPair(unsigned left, unsigned right, uint8_t (&patterns)[digitCount]);
 
-	// segments: a, b, c, d, e, f, g, dp. digits: left to right.
-	SevenSegment(const GpioPin (&segments)[8], const GpioPin (&digits)[digitCount], Type type);
-
-	// Set what to show, left to right. Takes effect as the digits refresh.
-	void setPatterns(const uint8_t (&patterns)[digitCount]);
-
-	// Switch off the current digit and light the next one.
-	void showNextDigit();
-
-private:
-	void selectDigit(int digit, bool selected) const;
-	void writeSegments(uint8_t pattern) const;
-
-	GpioPin segments_[8];
-	GpioPin digits_[digitCount];
-	Type type_;
-	uint8_t patterns_[digitCount] = {};
-	int current_ = 0;
-};
+} // namespace SevenSegment
 
 #endif /* SEVEN_SEGMENT_HPP_ */

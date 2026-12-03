@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include "intersection.hpp"
+#include "seven_segment.hpp"
 #include "traffic_light.hpp"
 #include "rng.h"
 #include "spi.h"
@@ -18,6 +19,7 @@
 extern "C"
 {
 #include "MAX7219_GPIO.h"
+#include "max7219_SPI.h"
 #include "max7219_matrix_SPI.h"
 }
 
@@ -28,6 +30,12 @@ constexpr uint32_t trafficFlowPeriodMs = 400;
 constexpr uint32_t displayPeriodMs = 50;
 constexpr uint32_t minCarIntervalMs = 1000;
 constexpr uint32_t maxCarIntervalMs = 8000;
+
+// MAX7219 chain on SPI3: chip 0 (nearest the Nucleo) drives the LED matrix,
+// chip 1 (fed from the matrix module's DOUT) drives the countdown display.
+constexpr uint8_t matrixChip = 0;
+constexpr uint8_t countdownChip = 1;
+constexpr uint8_t countdownBrightness = 4; // 0-15
 
 Intersection intersection;
 
@@ -44,24 +52,28 @@ extern "C" void alt_init(void)
 {
 	// LED matrix (MAX7219)
 	MAX_init();
-	MAX7219_MatrixInit(&hspi3, CS_GPIO_Port, CS_Pin);
+	MAX7219_MatrixInit(&hspi3, CS_GPIO_Port, CS_Pin); // sets up every chip as an 8x8 matrix
+
+	// Countdown display: only 4 digits, so scan just those (brighter, and
+	// the MAX7219 datasheet allows down to 4 digits with a normal R_SET).
+	MAX7219_ScanLimit(countdownChip, SevenSegment::digitCount - 1);
+	MAX7219_Intensity(countdownChip, countdownBrightness);
 	MAX7219_MatrixUpdate();
 }
 
 extern "C" void alt_rtos_init(osMutexId_t intersectionMutex)
 {
 	intersection.setMutex(intersectionMutex);
+	intersection.startCycle(osKernelGetTickCount());
 }
 
 // Steps the lights through their cycle on a fixed time base.
 extern "C" void alt_light_controller_task(void)
 {
-	uint32_t wakeTime = osKernelGetTickCount();
 	for (;;)
 	{
-		// Hold the current phase for its full duration, then step.
-		wakeTime += intersection.phaseDurationMs();
-		osDelayUntil(wakeTime);
+		// Hold the current phase until it ends, then step.
+		osDelayUntil(intersection.phaseEnd());
 
 		Intersection::Lights lights = intersection.advanceLights();
 		printf("Lights N-S = %s, E-W = %s\n", toString(lights.northSouth), toString(lights.eastWest));
@@ -97,14 +109,24 @@ extern "C" void alt_traffic_flow_task(void)
 	}
 }
 
-// Shows the cars on the LED matrix.
+// Shows the cars on the LED matrix and the countdown on the 7-segment
+// display: N-S on the left two digits, E-W on the right two, e.g. "10.12".
+// Both chips share the SPI bus, so only this task talks to them.
 extern "C" void alt_traffic_display_task(void)
 {
 	for (;;)
 	{
 		Intersection::Frame frame = intersection.frame();
-		MAX7219_MatrixSetRow(0, frame.rows);
-		MAX7219_MatrixUpdate();
+		MAX7219_MatrixSetRow(matrixChip, frame.rows);
+
+		// The countdown chip's 8 digit registers; only the first 4 are scanned.
+		Intersection::Countdown countdown = intersection.countdown(osKernelGetTickCount());
+		uint8_t shown[SevenSegment::digitCount];
+		SevenSegment::formatPair(countdown.northSouthSeconds, countdown.eastWestSeconds, shown);
+		uint8_t digits[8] = {shown[0], shown[1], shown[2], shown[3]};
+		MAX7219_MatrixSetRow(countdownChip, digits);
+
+		MAX7219_MatrixUpdate(); // sends both chips' data
 		osDelay(displayPeriodMs);
 	}
 }
@@ -121,3 +143,4 @@ extern "C" void alt_car_generator_task(void)
 		osDelay(interval);
 	}
 }
+

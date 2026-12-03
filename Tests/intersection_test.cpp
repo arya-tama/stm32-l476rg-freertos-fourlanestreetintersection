@@ -1,5 +1,6 @@
 /*
- * Host-side tests for Intersection. Build and run with: make -C Tests
+ * Host-side tests for Intersection and the 7-segment digit patterns.
+ * Build and run with: make -C Tests
  *
  * Matrix pictures: '#' is a car, north is at the top, west on the left
  * (bit 7 of each row is the left-most cell).
@@ -8,6 +9,8 @@
 #include <cstdio>
 #include <string>
 #include "intersection.hpp"
+#include "seven_segment.hpp"
+
 
 namespace
 {
@@ -191,6 +194,79 @@ void phaseDurations()
 	check(x.phaseDurationMs() == Intersection::yellowMs, "N-S red+yellow phase");
 }
 
+// Countdown per direction through one full cycle: green and yellow count down
+// to the next change, red counts down to green.
+void countdownThroughCycle()
+{
+	Intersection x = makeIntersection();
+	x.startCycle(0); // N-S green, E-W red; phase ends at 10 s
+
+	auto expectCountdown = [&](uint32_t nowMs, uint32_t ns, uint32_t ew, const char* when) {
+		Intersection::Countdown c = x.countdown(nowMs);
+		check(c.northSouthSeconds == ns && c.eastWestSeconds == ew,
+		      std::string(when) + ": expected " + std::to_string(ns) + "." + std::to_string(ew) +
+		      ", got " + std::to_string(c.northSouthSeconds) + "." + std::to_string(c.eastWestSeconds));
+	};
+
+	expectCountdown(0, 10, 12, "start: N-S 10 s of green, E-W waits 12 s");
+	expectCountdown(9001, 1, 3, "last second of N-S green");
+	check(x.phaseEnd() == 10000, "first phase ends at 10 s");
+
+	x.advanceLights(); // N-S yellow, E-W red+yellow
+	check(x.phaseEnd() == 12000, "yellow phase ends at 12 s");
+	expectCountdown(10000, 2, 2, "yellow: N-S turns red, E-W turns green in 2 s");
+
+	x.advanceLights(); // N-S red, E-W green
+	check(x.phaseEnd() == 22000, "E-W green phase ends at 22 s");
+	expectCountdown(12000, 12, 10, "E-W green: N-S waits 12 s");
+
+	x.advanceLights(); // N-S red+yellow, E-W yellow
+	expectCountdown(22000, 2, 2, "E-W yellow");
+
+	x.advanceLights(); // back to N-S green
+	check(x.phaseEnd() == 34000, "full cycle is 24 s, no drift");
+	expectCountdown(24000, 10, 12, "next cycle");
+}
+
+// The tick counter wraps after ~49 days; the countdown must not jump.
+void countdownAcrossTickWrap()
+{
+	Intersection x = makeIntersection();
+	x.startCycle(0xFFFFF000u); // phase ends 10 s later, after the wrap
+	Intersection::Countdown c = x.countdown(0xFFFFF000u + 5000u);
+	check(c.northSouthSeconds == 5 && c.eastWestSeconds == 7, "countdown across the tick wrap");
+}
+
+// Numbers to MAX7219 segment patterns (bit 7 = dp, 6 = a ... 0 = g),
+// e.g. 8 and 12 -> "08.12".
+void formatTwoNumbers()
+{
+	uint8_t patterns[SevenSegment::digitCount];
+	SevenSegment::formatPair(8, 12, patterns);
+	check(patterns[0] == 0x7E && patterns[1] == (0x7F | SevenSegment::decimalPoint) &&
+	      patterns[2] == 0x30 && patterns[3] == 0x6D, "8 and 12 show as 08.12");
+
+	SevenSegment::formatPair(100, 5, patterns);
+	check(patterns[0] == SevenSegment::minus && patterns[1] == (SevenSegment::minus | SevenSegment::decimalPoint) &&
+	      patterns[2] == 0x7E && patterns[3] == 0x5B, "too big shows as --, 5 as 05");
+}
+
+// Every digit lights the right segments, checked segment by segment.
+void digitSegments()
+{
+	// a b c d e f g for each digit, from the standard 7-segment shapes
+	const char* segments[10] = {"abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg"};
+	for (unsigned digit = 0; digit < 10; digit++)
+	{
+		uint8_t expected = 0;
+		for (const char* s = segments[digit]; *s; s++)
+		{
+			expected |= 1 << (6 - (*s - 'a')); // a = bit 6 ... g = bit 0
+		}
+		check(SevenSegment::encode(digit) == expected, "segments of digit " + std::to_string(digit));
+	}
+}
+
 void run(const char* name, void (*test)())
 {
 	int before = failures;
@@ -207,6 +283,10 @@ int main()
 	run("redLightQueuesCars", redLightQueuesCars);
 	run("lightsNeverBothGreen", lightsNeverBothGreen);
 	run("phaseDurations", phaseDurations);
+	run("countdownThroughCycle", countdownThroughCycle);
+	run("countdownAcrossTickWrap", countdownAcrossTickWrap);
+	run("formatTwoNumbers", formatTwoNumbers);
+	run("digitSegments", digitSegments);
 
 	std::printf(failures == 0 ? "All tests passed\n" : "%d check(s) failed\n", failures);
 	return failures == 0 ? 0 : 1;
